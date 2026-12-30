@@ -1,6 +1,56 @@
-export default {
+const aiRequestBuckets = new Map();\n\nexport default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    if (url.pathname === "/api/highlights") {
+      if (request.method !== "POST") {
+        return Response.json({ error: "Method not allowed" }, { status: 405, headers: { Allow: "POST" } });
+      }
+      if (!env.AI) {
+        return Response.json({ error: "Workers AI is not connected yet." }, { status: 503 });
+      }
+      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+      const now = Date.now();
+      const bucket = aiRequestBuckets.get(ip) || { count: 0, start: now };
+      if (now - bucket.start > 10 * 60 * 1000) {
+        bucket.count = 0;
+        bucket.start = now;
+      }
+      bucket.count++;
+      aiRequestBuckets.set(ip, bucket);
+      if (bucket.count > 5) {
+        return Response.json({ error: "AI highlight limit reached for now. Please try again in 10 minutes." }, { status: 429 });
+      }
+      try {
+        const body = await request.json();
+        const transcript = typeof body.transcript === "string" ? body.transcript.trim() : "";
+        if (!transcript || transcript.length > 12000) {
+          return Response.json({ error: "Transcript must contain 1–12,000 characters." }, { status: 400 });
+        }
+        const result = await env.AI.run("@cf/google/gemma-4-26b-a4b-it", {
+          messages: [
+            {
+              role: "system",
+              content: "You are an expert short-form podcast caption editor. Identify only the most meaningful spoken words that deserve visual emphasis in dynamic captions. Choose exact words appearing in the transcript: key concepts, specific subjects, strong claims, surprising facts, meaningful actions, numbers, or emotionally important terms. Ignore filler, articles, pronouns, generic intensifiers, and ordinary connecting words. Be selective: usually 1–2 words per sentence, no more than 20 words total. Preserve the spelling and wording from the transcript. Return ONLY a valid JSON array of strings. Do not include markdown or explanation."
+            },
+            { role: "user", content: transcript }
+          ],
+          max_tokens: 350,
+          temperature: 0.2
+        });
+        const output = result?.response || result?.choices?.[0]?.message?.content || "";
+        const match = String(output).match(/\[[\s\S]*\]/);
+        if (!match) throw new Error("The AI did not return a valid word list.");
+        const words = JSON.parse(match[0])
+          .filter(word => typeof word === "string")
+          .map(word => word.toLowerCase().replace(/[^a-z0-9']/g, ""))
+          .filter(Boolean)
+          .slice(0, 20);
+        return Response.json({ words });
+      } catch (error) {
+        return Response.json({ error: error?.message || "AI highlight analysis failed." }, { status: 502 });
+      }
+    }
 
     if (!url.pathname.startsWith("/hf/")) {
       return env.ASSETS.fetch(request);
