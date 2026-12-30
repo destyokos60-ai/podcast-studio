@@ -29,42 +29,49 @@ export default {
         if (!transcript || transcript.length > 12000) {
           return Response.json({ error: "Transcript must contain 1–12,000 characters." }, { status: 400 });
         }
-        const result = await env.AI.run("@cf/google/gemma-4-26b-a4b-it", {
-          messages: [
-            {
-              role: "system",
-              content: "You are an expert short-form podcast caption editor. Select meaningful spoken words for yellow visual emphasis, distributed naturally from the beginning to the end of the transcript. For a typical 56-second clip, aim for about 15–22 words; scale the number proportionally for shorter or longer transcripts. Do not cluster selections in only the opening or closing. Choose exact words appearing in the transcript: key concepts, specific subjects, strong claims, surprising facts, meaningful actions, numbers, emotional language, and memorable phrases. Ignore filler, articles, pronouns, generic intensifiers, and ordinary connecting words. Usually select 1–2 important words from each meaningful sentence, and sometimes 3 when warranted. Preserve the exact spelling and order from the transcript. Return ONLY a JSON object with a words array of strings. Do not include markdown or explanation."
-            },
-            { role: "user", content: transcript }
-          ],
-          max_tokens: 350,
-          temperature: 0.2,
-          chat_template_kwargs: { enable_thinking: false },
-          response_format: {
-            type: "json_schema",
-            json_schema: {
-              type: "object",
-              properties: {
-                words: { type: "array", items: { type: "string" } }
+        const tokens = transcript.split(/\s+/).filter(Boolean);
+        const chunkSize = Math.ceil(tokens.length / 3);
+        const sections = [0, 1, 2].map(i => tokens.slice(i * chunkSize, (i + 1) * chunkSize).join(" ")).filter(Boolean);
+        const analyzeSection = async (section, index) => {
+          const result = await env.AI.run("@cf/google/gemma-4-26b-a4b-it", {
+            messages: [
+              {
+                role: "system",
+                content: "You are an expert short-form podcast caption editor. Select 4–7 meaningful spoken words from THIS section only, spread naturally across the section. Choose exact words appearing in the text: key concepts, specific subjects, strong claims, surprising facts, numbers, emotional language, and memorable phrases. Ignore filler, articles, pronouns, and ordinary connecting words. Return ONLY a JSON object with a words array of strings. Do not include markdown or explanation."
               },
-              required: ["words"]
+              { role: "user", content: "Section " + (index + 1) + " of the clip:\n" + section }
+            ],
+            max_tokens: 180,
+            temperature: 0.2,
+            chat_template_kwargs: { enable_thinking: false },
+            response_format: {
+              type: "json_schema",
+              json_schema: {
+                type: "object",
+                properties: {
+                  words: { type: "array", items: { type: "string" } }
+                },
+                required: ["words"]
+              }
             }
+          });
+          const payload = result?.response ?? result?.choices?.[0]?.message?.content ?? result;
+          let parsed = payload;
+          if (typeof payload === "string") {
+            const match = payload.match(/\{[\s\S]*\}/);
+            if (!match) throw new Error("AI response was not valid JSON. Please try again.");
+            parsed = JSON.parse(match[0]);
           }
-        });
-        const payload = result?.response ?? result?.choices?.[0]?.message?.content ?? result;
-        let parsed = payload;
-        if (typeof payload === "string") {
-          const match = payload.match(/\{[\s\S]*\}/);
-          if (!match) throw new Error("AI response was not valid JSON. Please try again.");
-          parsed = JSON.parse(match[0]);
-        }
-        const wordList = Array.isArray(parsed) ? parsed : parsed?.words;
-        if (!Array.isArray(wordList)) throw new Error("AI response did not contain a word list. Please try again.");
-        const words = wordList
-          .filter(word => typeof word === "string")
-          .map(word => word.toLowerCase().replace(/[^a-z0-9']/g, ""))
-          .filter(Boolean)
-          .slice(0, 20);
+          const wordList = Array.isArray(parsed) ? parsed : parsed?.words;
+          if (!Array.isArray(wordList)) throw new Error("AI response did not contain a word list. Please try again.");
+          return wordList
+            .filter(word => typeof word === "string")
+            .map(word => word.toLowerCase().replace(/[^a-z0-9']/g, ""))
+            .filter(Boolean)
+            .slice(0, 8);
+        };
+        const sectionWords = await Promise.all(sections.map((section, index) => analyzeSection(section, index)));
+        const words = [...new Set(sectionWords.flat())].slice(0, 24);
         return Response.json({ words });
       } catch (error) {
         return Response.json({ error: error?.message || "AI highlight analysis failed." }, { status: 502 });
