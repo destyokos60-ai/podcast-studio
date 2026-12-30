@@ -33,7 +33,7 @@ export default {
           messages: [
             {
               role: "system",
-              content: "You are an expert short-form podcast caption editor. Identify only the most meaningful spoken words that deserve visual emphasis in dynamic captions. Choose exact words appearing in the transcript: key concepts, specific subjects, strong claims, surprising facts, meaningful actions, numbers, or emotionally important terms. Ignore filler, articles, pronouns, generic intensifiers, and ordinary connecting words. Be selective: usually 1–2 words per sentence, no more than 20 words total. Preserve the spelling and wording from the transcript. Return ONLY a valid JSON array of strings. Do not include markdown or explanation."
+              content: "You are an expert short-form podcast caption editor. Select meaningful spoken words for yellow visual emphasis, distributed naturally from the beginning to the end of the transcript. For a typical 56-second clip, aim for about 15–22 words; scale the number proportionally for shorter or longer transcripts. Do not cluster selections in only the opening or closing. Choose exact words appearing in the transcript: key concepts, specific subjects, strong claims, surprising facts, meaningful actions, numbers, emotional language, and memorable phrases. Ignore filler, articles, pronouns, generic intensifiers, and ordinary connecting words. Usually select 1–2 important words from each meaningful sentence, and sometimes 3 when warranted. Preserve the exact spelling and order from the transcript. Return ONLY a JSON object with a words array of strings. Do not include markdown or explanation."
             },
             { role: "user", content: transcript }
           ],
