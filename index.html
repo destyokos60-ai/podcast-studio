@@ -31,19 +31,45 @@ shown.forEach((item,i)=>{const active=highlighted.has(item.index),fontSize=Math.
 }
 async function getWhisper(){
  if(!transcriberPromise){
-  setTranscribeStatus('Step 1/2: Loading the AI engine…');
+  setTranscribeStatus('Step 1/2: Loading the AI engine from jsDelivr…');
+  let mod;
+  try {
+   mod=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1');
+  } catch(e) {
+   throw new Error('AI engine download failed from cdn.jsdelivr.net: '+(e&&e.message?e.message:String(e)));
+  }
+  setTranscribeStatus('Step 2/2: Downloading Whisper model and runtime files. Checking each request…');
   transcriberPromise=(async()=>{
-   const mod=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1');
-   setTranscribeStatus('Step 2/2: Downloading Whisper model files…');
-   return await mod.pipeline('automatic-speech-recognition','Xenova/whisper-tiny.en',{
-    dtype:'q8',
-    progress_callback:(p)=>{
-     const file=p.file||'Whisper model file';
-     if(p.status==='progress'&&p.total)setTranscribeStatus('Downloading '+file+': '+Math.round(p.progress)+'%');
-     else if(p.status==='done')setTranscribeStatus('Downloaded '+file+'. Preparing…');
-     else if(p.status==='initiate')setTranscribeStatus('Starting download: '+file+'…');
+   const originalFetch=window.fetch;
+   let failedRequest='';
+   window.fetch=async function(input,init){
+    const url=typeof input==='string'?input:(input&&input.url?input.url:String(input));
+    try{
+     const response=await originalFetch.call(this,input,init);
+     if(!response.ok){failedRequest=url+' (HTTP '+response.status+')';setTranscribeStatus('Download failed: '+failedRequest);}
+     return response;
+    }catch(err){
+     failedRequest=url+' ('+(err&&err.message?err.message:'network error')+')';
+     setTranscribeStatus('Download failed: '+failedRequest);
+     throw err;
     }
-   });
+   };
+   try{
+    return await mod.pipeline('automatic-speech-recognition','Xenova/whisper-tiny.en',{
+     dtype:'q8',
+     progress_callback:(p)=>{
+      const name=p.file||p.name||'Whisper model file';
+      if(p.status==='progress'&&p.total)setTranscribeStatus('Downloading '+name+': '+Math.round(p.progress)+'%');
+      else if(p.status==='done')setTranscribeStatus('Downloaded '+name+'. Preparing…');
+      else if(p.status==='initiate')setTranscribeStatus('Starting download: '+name+'…');
+     }
+    });
+   }catch(e){
+    const message=e&&e.message?e.message:String(e);
+    throw new Error((failedRequest?'Failed request: '+failedRequest+'. ':'')+'Model initialization failed: '+message);
+   }finally{
+    window.fetch=originalFetch;
+   }
   })();
  }
  try{return await transcriberPromise;}
