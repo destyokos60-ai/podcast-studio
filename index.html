@@ -15,6 +15,7 @@
 </main><script>
 const file=document.getElementById('videoFile'),video=document.getElementById('source'),canvas=document.getElementById('canvas'),ctx=canvas.getContext('2d'),caption=document.getElementById('caption'),status=document.getElementById('status'),previewBtn=document.getElementById('previewBtn'),exportBtn=document.getElementById('exportBtn'),download=document.getElementById('download');
 let objectUrl=null,selectedVideoFile=null,raf=0,subtitleCues=[],transcriberPromise=null,aiHighlightWords=new Set(),manualHighlightWords=new Set();
+let exportAudioContext=null,exportAudioSource=null;
 function restoreSelectedVideo(){if(!selectedVideoFile)return false;const oldUrl=objectUrl;objectUrl=URL.createObjectURL(selectedVideoFile);video.pause();video.crossOrigin='anonymous';video.src=objectUrl;video.load();if(oldUrl)URL.revokeObjectURL(oldUrl);return true;}
 const transcribeBtn=document.getElementById('transcribeBtn');const transcribeStatus=document.getElementById('transcribeStatus');function setTranscribeStatus(message){transcribeStatus.textContent=message;status.textContent=message;}
 const subtitleFile=document.getElementById('subtitleFile');const aiHighlightBtn=document.getElementById('aiHighlightBtn'),aiHighlightStatus=document.getElementById('aiHighlightStatus');const manualWordsInput=document.getElementById('manualHighlightWords'),applyManualBtn=document.getElementById('applyManualHighlightsBtn'),manualHighlightStatus=document.getElementById('manualHighlightStatus');async function analyzeImportantWords(){const transcript=caption.value.trim();if(!transcript){aiHighlightStatus.textContent='Generate captions or enter caption text first.';return;}aiHighlightBtn.disabled=true;aiHighlightStatus.textContent='AI is reading the transcript and selecting meaningful emphasis words…';try{const response=await fetch('/api/highlights',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({transcript})});const data=await response.json();if(!response.ok)throw new Error(data.error||'AI analysis failed.');aiHighlightWords=new Set((data.words||[]).map(x=>String(x).toLowerCase()));if(!aiHighlightWords.size)throw new Error('AI did not identify any emphasis words.');aiHighlightStatus.textContent='AI selected '+aiHighlightWords.size+' meaningful words. Your manual words are kept too.';if(video.error||!video.src)restoreSelectedVideo();draw(performance.now());}catch(e){aiHighlightStatus.textContent='AI highlighting unavailable: '+e.message+' The existing automatic highlights remain available.';}finally{aiHighlightBtn.disabled=false;}}aiHighlightBtn.addEventListener('click',analyzeImportantWords);
@@ -88,5 +89,63 @@ function makeMono16k(buffer){const rate=16000,length=Math.ceil(buffer.length*rat
 transcribeBtn.addEventListener('click',async()=>{if(!video.src){setTranscribeStatus('Choose a video first.');return;}if(!video.captureStream||!window.MediaRecorder){setTranscribeStatus('This browser does not support the audio-capture feature needed for AI captions. Try the latest Chrome.');return;}transcribeBtn.disabled=true;setTranscribeStatus('Starting AI caption process…');try{const asr=await getWhisper();setTranscribeStatus('Capturing audio locally. Keep this page open while the video plays…');const stream=video.captureStream();const tracks=stream.getAudioTracks();if(!tracks.length)throw new Error('No audio track was found in this video.');const audioStream=new MediaStream(tracks);const mime=['audio/webm;codecs=opus','audio/webm'].find(x=>MediaRecorder.isTypeSupported(x))||'';const recorder=new MediaRecorder(audioStream,mime?{mimeType:mime}:undefined),parts=[];recorder.ondataavailable=e=>{if(e.data.size)parts.push(e.data)};const stopped=new Promise(resolve=>recorder.onstop=resolve);video.pause();video.currentTime=0;await new Promise(resolve=>video.onseeked=resolve);recorder.start(500);await video.play();await new Promise((resolve,reject)=>{const check=()=>{if(video.ended||video.currentTime>=video.duration){video.pause();resolve();}};video.addEventListener('timeupdate',check);video.addEventListener('error',()=>reject(new Error('Video playback failed during audio capture.')),{once:true});});recorder.stop();await stopped;const blob=new Blob(parts,{type:recorder.mimeType||'audio/webm'});stream.getTracks().forEach(t=>t.stop());video.pause();setTranscribeStatus('Preparing audio for Whisper…');const audioContext=new (window.AudioContext||window.webkitAudioContext)();const decoded=await audioContext.decodeAudioData(await blob.arrayBuffer());const samples=makeMono16k(decoded);await audioContext.close();setTranscribeStatus('Transcribing on your phone. This can take a while…');const result=await asr(samples,{return_timestamps:'word',chunk_length_s:30,stride_length_s:5});const words=(result.chunks||[]).filter(x=>x.timestamp&&x.timestamp[0]!==null&&x.timestamp[1]!==null&&x.text.trim());if(!words.length)throw new Error('Whisper returned text without usable word timestamps.');subtitleCues=[];for(let i=0;i<words.length;i+=3){const group=words.slice(i,i+3);subtitleCues.push({start:group[0].timestamp[0],end:group[group.length-1].timestamp[1],text:group.map(x=>x.text.trim()).join(' ').trim()});}caption.value=result.text||words.map(x=>x.text).join('');setTranscribeStatus('AI captions created: '+words.length+' timed words.');video.currentTime=0;await analyzeImportantWords();setTranscribeStatus('AI captions and contextual highlights are ready. Preview them, then export a test clip.');}catch(e){const detail=(e&&e.stack?e.stack:'')+' '+(e&&e.cause?String(e.cause):'');setTranscribeStatus('AI captions error: '+(e&&e.message?e.message:String(e))+'\n'+(detail.includes('pipeline')?'Whisper model setup failed.':'The browser could not reach a required download or audio resource.'));}finally{transcribeBtn.disabled=false;}});
 for(const [id,out] of [['regularSize','regularSizeValue'],['highlightSize','highlightSizeValue']]){const control=document.getElementById(id),value=document.getElementById(out);control.addEventListener('input',()=>{value.textContent=control.value;draw(performance.now());});}
 previewBtn.addEventListener('click',()=>{cancelAnimationFrame(raf);const loop=()=>{draw(performance.now());raf=requestAnimationFrame(loop)};loop();status.textContent='Live caption preview. Play the source video above to see the kinetic words change.'});
-exportBtn.addEventListener('click',async()=>{if(!video.src||!canvas.captureStream||!window.MediaRecorder){status.textContent='This browser does not support local canvas recording. Try the latest Chrome.';return}exportBtn.disabled=true;status.textContent='Starting experimental local render…';try{ctx.getImageData(0,0,1,1);const start=Math.max(0,Number(document.getElementById('start').value)||0),end=Number(document.getElementById('end').value)||video.duration;if(end<=start)throw new Error('End time must be after start time.');const stream=canvas.captureStream(30);if(video.captureStream){const vs=video.captureStream();vs.getAudioTracks().forEach(t=>stream.addTrack(t))}const types=['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];const mime=types.find(t=>MediaRecorder.isTypeSupported(t))||'';const recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined),chunks=[];recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};recorder.onstop=()=>{const blob=new Blob(chunks,{type:recorder.mimeType||'video/webm'});const url=URL.createObjectURL(blob);download.href=url;download.download='podcast-studio-test.webm';download.textContent='Download test clip (WebM)';download.hidden=false;status.textContent='Test render finished. Format: '+(recorder.mimeType||'browser default')+' · '+(blob.size/1048576).toFixed(1)+' MB. Check playback before using.';stream.getTracks().forEach(t=>t.stop());exportBtn.disabled=false};video.pause();video.currentTime=start;await new Promise(resolve=>video.onseeked=resolve);draw(0);recorder.start(500);const drawFrame=()=>{draw(performance.now());if(recorder.state!=='recording')return;if(video.currentTime>=end){video.pause();recorder.stop();return}raf=requestAnimationFrame(drawFrame)};video.play();drawFrame();status.textContent='Rendering on your phone. Keep this tab open and do not lock the screen.'}catch(e){status.textContent='Could not start export: '+e.message;exportBtn.disabled=false}});
+exportBtn.addEventListener('click',async()=>{
+ if(!video.src||!canvas.captureStream||!window.MediaRecorder){status.textContent='This browser does not support local canvas recording. Try the latest Chrome.';return}
+ exportBtn.disabled=true;download.hidden=true;status.textContent='Preparing video and audio for export…';
+ let stream=null,recorder=null,rafId=0,stopped=false;
+ try{
+  ctx.getImageData(0,0,1,1);
+  const startTime=Math.max(0,Number(document.getElementById('start').value)||0);
+  const endTime=Number(document.getElementById('end').value)||video.duration;
+  if(!Number.isFinite(endTime)||endTime<=startTime)throw new Error('End time must be after the selected start time.');
+  const AudioContextClass=window.AudioContext||window.webkitAudioContext;
+  if(!AudioContextClass)throw new Error('This browser does not support audio capture for export.');
+  if(!exportAudioContext){exportAudioContext=new AudioContextClass();exportAudioSource=exportAudioContext.createMediaElementSource(video);exportAudioSource.connect(exportAudioContext.destination);}
+  if(exportAudioContext.state==='suspended')await exportAudioContext.resume();
+  const audioDestination=exportAudioContext.createMediaStreamDestination();
+  exportAudioSource.connect(audioDestination);
+  const canvasStream=canvas.captureStream(24);
+  stream=new MediaStream([...canvasStream.getVideoTracks(),...audioDestination.stream.getAudioTracks()]);
+  if(!stream.getAudioTracks().length)throw new Error('Could not create an audio track for export.');
+  const types=['video/webm;codecs=vp8,opus','video/webm;codecs=vp9,opus','video/webm'];
+  const mime=types.find(t=>MediaRecorder.isTypeSupported(t))||'';
+  recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);
+  const chunks=[];
+  recorder.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+  const finished=new Promise((resolve,reject)=>{recorder.onstop=resolve;recorder.onerror=e=>reject(e.error||new Error('Media recording failed.'))});
+  video.pause();
+  await new Promise((resolve,reject)=>{
+   let settled=false;const cleanup=()=>{video.removeEventListener('seeked',done);video.removeEventListener('error',fail)};
+   const done=()=>{if(settled)return;settled=true;cleanup();resolve()};
+   const fail=()=>{if(settled)return;settled=true;cleanup();reject(new Error('Could not seek to the selected start time.'))};
+   video.addEventListener('seeked',done);video.addEventListener('error',fail);video.currentTime=startTime;
+   if(Math.abs(video.currentTime-startTime)<0.05)done();
+  });
+  draw(performance.now());
+  recorder.start(1000);
+  await video.play();
+  status.textContent='Rendering video and audio on your phone. Keep this tab open and do not lock the screen.';
+  let lastDraw=0;
+  const drawFrame=now=>{
+   if(stopped||recorder.state!=='recording')return;
+   if(now-lastDraw>=40){draw(now);lastDraw=now;}
+   if(video.currentTime>=endTime){stopped=true;video.pause();recorder.stop();return;}
+   rafId=requestAnimationFrame(drawFrame);
+  };
+  rafId=requestAnimationFrame(drawFrame);
+  await finished;
+  const blob=new Blob(chunks,{type:recorder.mimeType||'video/webm'});
+  if(!blob.size)throw new Error('The browser produced an empty video file.');
+  const url=URL.createObjectURL(blob);
+  download.href=url;download.download='podcast-studio-test.webm';download.textContent='Download test clip (WebM)';download.hidden=false;
+  status.textContent='Export finished with audio. Format: '+(recorder.mimeType||'browser default')+' · '+(blob.size/1048576).toFixed(1)+' MB. Please check playback.';
+ }catch(e){
+  stopped=true;if(recorder&&recorder.state!=='inactive'){try{recorder.stop()}catch(_){}}status.textContent='Could not complete export: '+(e&&e.message?e.message:String(e));
+ }finally{
+  cancelAnimationFrame(rafId);
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  if(exportAudioContext&&exportAudioSource){try{exportAudioSource.disconnect(exportAudioContext.destination);exportAudioSource.connect(exportAudioContext.destination)}catch(_){}}
+  exportBtn.disabled=false;
+ }
+});
 </script></body></html>
