@@ -2,26 +2,46 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#10131b">
 <title>Podcast Studio</title>
 <style>
-:root{color-scheme:dark;font-family:Arial,sans-serif}*{box-sizing:border-box}body{margin:0;background:#10131b;color:#f5f6fa;padding:20px}main{max-width:680px;margin:auto}h1{font-size:26px}p{color:#aeb5c4;line-height:1.5}.panel{background:#1b2130;border:1px solid #30394c;border-radius:16px;padding:16px;margin:14px 0}label{display:block;margin:14px 0 7px;color:#cbd2df}input,select,button{width:100%;padding:13px;border-radius:10px;border:1px solid #46516a;background:#121825;color:white;font-size:15px}button{background:#5965e8;border:0;font-weight:bold;margin-top:12px}video{width:100%;max-height:420px;background:#080a0f;border-radius:12px;margin-top:12px}.note{font-size:13px;color:#f1c879}
+:root{color-scheme:dark;font-family:Arial,sans-serif}*{box-sizing:border-box}body{margin:0;background:#10131b;color:#f5f6fa;padding:16px}main{max-width:720px;margin:auto}h1{font-size:25px;margin:8px 0}p{color:#aeb5c4;line-height:1.45}.panel{background:#1b2130;border:1px solid #30394c;border-radius:15px;padding:15px;margin:13px 0}label{display:block;margin:13px 0 6px;color:#cbd2df;font-size:14px}input,textarea,select,button{width:100%;padding:12px;border-radius:9px;border:1px solid #46516a;background:#121825;color:white;font-size:15px}textarea{min-height:74px;resize:vertical}button{background:#5965e8;border:0;font-weight:bold;margin-top:12px}button:disabled{opacity:.45}video{width:100%;max-height:360px;background:#080a0f;border-radius:10px;margin-top:10px}.preview{width:100%;max-width:270px;margin:12px auto;display:block;background:#080a0f;border-radius:12px}.muted{font-size:12px;color:#f1c879}.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}.status{white-space:pre-wrap;font-size:13px;color:#b9c5d8}
 </style></head>
 <body><main>
-<h1>Podcast Studio</h1><p>Mobile-first workspace for dynamic podcast clips.</p>
+<h1>Podcast Studio</h1><p>Local-first podcast clip editor. Your selected video stays on this device.</p>
 <section class="panel">
-<h2>New project</h2>
-<label for="videoFile">Choose your video</label><input id="videoFile" type="file" accept="video/*">
-<video id="preview" controls playsinline hidden></video>
-<label for="format">Video format</label><select id="format"><option>Vertical 9:16</option></select>
-<label for="quality">Export quality</label><select id="quality"><option>1080p (planned)</option></select>
-<label for="style">Editing style</label><select id="style"><option>Dynamic captions + highlighted keywords + callouts</option><option>Clean captions</option></select>
-<button id="review" type="button">Prepare project</button>
-<p id="status" class="note">Frontend preview only — processing backend is not connected yet.</p>
+<h2>1. Choose video</h2>
+<input id="videoFile" type="file" accept="video/*">
+<video id="source" controls playsinline hidden></video>
+<div class="row">
+<div><label for="start">Start (seconds)</label><input id="start" type="number" min="0" step=".1" value="0"></div>
+<div><label for="end">End (seconds)</label><input id="end" type="number" min="0" step=".1" placeholder="Video end"></div>
+</div>
 </section>
-<section class="panel"><h2>Studio status</h2><p>Upload, transcription, animated editing, review and MP4 export will become available after the secure processing backend is deployed and tested.</p></section>
+<section class="panel">
+<h2>2. Caption design</h2>
+<label for="caption">Caption text</label><textarea id="caption" placeholder="Enter the words you want displayed..."></textarea>
+<label for="highlight">Keyword to highlight</label><input id="highlight" type="text" placeholder="e.g. IMPORTANT">
+<label for="captionStyle">Caption animation</label><select id="captionStyle"><option value="pop">Pop emphasis</option><option value="fade">Fade in</option><option value="static">Static bold</option></select>
+<label for="placement">Caption position</label><select id="placement"><option value="bottom">Lower safe area</option><option value="middle">Middle</option><option value="top">Upper safe area</option></select>
+<p class="muted">Caption text is currently entered manually. Automatic speech transcription is not connected yet.</p>
+</section>
+<section class="panel">
+<h2>3. Preview and export test</h2>
+<canvas id="canvas" class="preview" width="540" height="960"></canvas>
+<button id="previewBtn" disabled>Preview caption layout</button>
+<button id="exportBtn" disabled>Export local test clip</button>
+<p id="status" class="status">Choose a video to begin. No upload is made.</p>
+<a id="download" hidden>Download rendered clip</a>
+</section>
+<section class="panel"><h2>Current capabilities</h2><p>Local video selection, trim range inputs, caption styling preview and an experimental browser export are being added. Export format and performance depend on your Android browser. Automatic transcription, precise word timing, full motion graphics and guaranteed 1080p MP4 are not yet available.</p></section>
 </main>
 <script>
-const input=document.getElementById('videoFile'),preview=document.getElementById('preview'),status=document.getElementById('status');
-input.addEventListener('change',()=>{const f=input.files&&input.files[0];if(!f)return;preview.src=URL.createObjectURL(f);preview.hidden=false;status.textContent='Local preview loaded. Your video has not been uploaded.'});
-document.getElementById('review').addEventListener('click',()=>{status.textContent='Project settings saved in this page only. Backend processing and MP4 export are not connected.'});
+const file=document.getElementById('videoFile'),video=document.getElementById('source'),canvas=document.getElementById('canvas'),ctx=canvas.getContext('2d'),caption=document.getElementById('caption'),highlight=document.getElementById('highlight'),status=document.getElementById('status'),previewBtn=document.getElementById('previewBtn'),exportBtn=document.getElementById('exportBtn'),download=document.getElementById('download');
+let objectUrl=null,raf=0;
+file.addEventListener('change',()=>{const f=file.files&&file.files[0];if(!f)return;if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=URL.createObjectURL(f);video.src=objectUrl;video.hidden=false;video.onloadedmetadata=()=>{document.getElementById('end').value=video.duration.toFixed(1);previewBtn.disabled=false;exportBtn.disabled=false;status.textContent='Video ready on this device: '+video.videoWidth+'×'+video.videoHeight+' · '+video.duration.toFixed(1)+' seconds. It has not been uploaded.'}});
+function draw(t=0){if(video.readyState>=2){ctx.fillStyle='#05070c';ctx.fillRect(0,0,canvas.width,canvas.height);const scale=Math.max(canvas.width/video.videoWidth,canvas.height/video.videoHeight),w=video.videoWidth*scale,h=video.videoHeight*scale;ctx.drawImage(video,(canvas.width-w)/2,(canvas.height-h)/2,w,h);
+const words=caption.value.trim();if(words){const style=document.getElementById('captionStyle').value,place=document.getElementById('placement').value;ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold 42px Arial';const max=canvas.width-54;const parts=words.split(/\s+/);let lines=[],line='';for(const word of parts){const test=line?line+' '+word:word;if(ctx.measureText(test).width>max&&line){lines.push(line);line=word}else line=test}if(line)lines.push(line);const lineH=54,total=lines.length*lineH;let y=place==='top'?110:place==='middle'?canvas.height/2-total/2:canvas.height-160-total/2;lines.forEach((ln,i)=>{const key=highlight.value.trim();const hit=key&&ln.toLowerCase().includes(key.toLowerCase());ctx.lineWidth=7;ctx.strokeStyle='rgba(0,0,0,.85)';ctx.strokeText(ln,canvas.width/2,y+i*lineH,max);ctx.fillStyle=hit?'#ffd84d':'#ffffff';if(style==='pop'){const pulse=1+0.035*Math.sin(t/120);ctx.save();ctx.translate(canvas.width/2,y+i*lineH);ctx.scale(pulse,pulse);ctx.fillText(ln,0,0,max);ctx.restore()}else ctx.fillText(ln,canvas.width/2,y+i*lineH,max)})}}}
+previewBtn.addEventListener('click',()=>{cancelAnimationFrame(raf);const loop=()=>{draw(performance.now());raf=requestAnimationFrame(loop)};loop();status.textContent='Live layout preview. Play the source video above to preview it in motion.'});
+exportBtn.addEventListener('click',async()=>{if(!video.src||!canvas.captureStream||!window.MediaRecorder){status.textContent='This browser does not support local canvas recording. Try the latest Chrome.';return}exportBtn.disabled=true;status.textContent='Starting experimental local render…';try{const start=Math.max(0,Number(document.getElementById('start').value)||0),end=Number(document.getElementById('end').value)||video.duration;if(end<=start)throw new Error('End time must be after start time.');const stream=canvas.captureStream(30);if(video.captureStream){const vs=video.captureStream();vs.getAudioTracks().forEach(t=>stream.addTrack(t))}const types=['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];const mime=types.find(t=>MediaRecorder.isTypeSupported(t))||'';const recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined),chunks=[];recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};recorder.onstop=()=>{const blob=new Blob(chunks,{type:recorder.mimeType||'video/webm'});const url=URL.createObjectURL(blob);download.href=url;download.download='podcast-studio-test.webm';download.textContent='Download test clip (WebM)';download.hidden=false;status.textContent='Test render finished. Format: '+(recorder.mimeType||'browser default')+' · '+(blob.size/1048576).toFixed(1)+' MB. Check playback before using.';stream.getTracks().forEach(t=>t.stop());exportBtn.disabled=false};video.pause();video.currentTime=start;await new Promise(resolve=>video.onseeked=resolve);draw(0);recorder.start(500);const drawFrame=()=>{draw(performance.now());if(!recorder || recorder.state!=='recording')return;if(video.currentTime>=end){video.pause();recorder.stop();return}raf=requestAnimationFrame(drawFrame)};video.play();drawFrame();status.textContent='Rendering on your phone. Keep this tab open and do not lock the screen.'}catch(e){status.textContent='Could not start export: '+e.message;exportBtn.disabled=false}});
 </script></body></html>
