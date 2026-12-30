@@ -1,6 +1,7 @@
 {
   "name": "podcast-studio",
   "main": "./worker.js",
+  "ai": { "binding": "AI" },
   "compatibility_date": "2026-12-30",
   "assets": {
     "directory": ".",
