@@ -38,12 +38,29 @@ export default {
             { role: "user", content: transcript }
           ],
           max_tokens: 350,
-          temperature: 0.2
+          temperature: 0.2,
+          chat_template_kwargs: { enable_thinking: false },
+          response_format: {
+            type: "json_schema",
+            json_schema: {
+              type: "object",
+              properties: {
+                words: { type: "array", items: { type: "string" } }
+              },
+              required: ["words"]
+            }
+          }
         });
-        const output = result?.response || result?.choices?.[0]?.message?.content || "";
-        const match = String(output).match(/\[[\s\S]*\]/);
-        if (!match) throw new Error("The AI did not return a valid word list.");
-        const words = JSON.parse(match[0])
+        const payload = result?.response ?? result?.choices?.[0]?.message?.content ?? result;
+        let parsed = payload;
+        if (typeof payload === "string") {
+          const match = payload.match(/\{[\s\S]*\}/);
+          if (!match) throw new Error("AI response was not valid JSON. Please try again.");
+          parsed = JSON.parse(match[0]);
+        }
+        const wordList = Array.isArray(parsed) ? parsed : parsed?.words;
+        if (!Array.isArray(wordList)) throw new Error("AI response did not contain a word list. Please try again.");
+        const words = wordList
           .filter(word => typeof word === "string")
           .map(word => word.toLowerCase().replace(/[^a-z0-9']/g, ""))
           .filter(Boolean)
