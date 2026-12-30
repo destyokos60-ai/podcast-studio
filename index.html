@@ -35,7 +35,7 @@ async function getWhisper(){
   let mod;
   try {
    mod=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1');
-   if(mod.env){mod.env.remoteHost=window.location.origin+'/hf/';mod.env.remotePathTemplate='{model}/resolve/{revision}/{file}';mod.env.hfToken=null;}
+   if(mod.env){mod.env.remoteHost=window.location.origin+'/hf/';mod.env.remotePathTemplate='{model}/resolve/{revision}/';mod.env.hfToken=null;}
   } catch(e) {
    throw new Error('AI engine download failed from cdn.jsdelivr.net: '+(e&&e.message?e.message:String(e)));
   }
@@ -60,7 +60,7 @@ async function getWhisper(){
      dtype:'q8',
      env:{
       remoteHost:window.location.origin+'/hf/',
-      remotePathTemplate:'{model}/resolve/{revision}/{file}',
+      remotePathTemplate:'{model}/resolve/{revision}/',
       hfToken:null
      },
      progress_callback:(p)=>{
