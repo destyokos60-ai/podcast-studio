@@ -87,18 +87,58 @@ async function getWhisper(){
 }
 function makeMono16k(buffer){const rate=16000,length=Math.ceil(buffer.length*rate/buffer.sampleRate),out=new Float32Array(length),channels=buffer.numberOfChannels,step=buffer.sampleRate/rate;const data=Array.from({length:channels},(_,i)=>buffer.getChannelData(i));for(let i=0;i<length;i++){const p=i*step,a=Math.floor(p),b=Math.min(a+1,buffer.length-1),mix=p-a;let sum=0;for(let ch=0;ch<channels;ch++)sum+=(data[ch][a]*(1-mix)+data[ch][b]*mix)/channels;out[i]=sum;}return out;}
 transcribeBtn.addEventListener('click',async()=>{
- if(!selectedVideoFile){setTranscribeStatus('Choose a video first.');return;}
+ if(!selectedVideoFile||!objectUrl){setTranscribeStatus('Choose a video first.');return;}
  const AudioContextClass=window.AudioContext||window.webkitAudioContext;
- if(!AudioContextClass){setTranscribeStatus('This browser does not support local audio decoding. Try the latest Chrome.');return;}
+ if(!AudioContextClass||!window.MediaRecorder){setTranscribeStatus('This browser does not support local audio processing. Please use the latest Chrome.');return;}
  transcribeBtn.disabled=true;
  setTranscribeStatus('Starting AI caption process…');
- let audioContext=null;
+ let audio=null,stream=null,recorder=null,audioContext=null;
  try{
   const asr=await getWhisper();
-  setTranscribeStatus('Reading the audio directly from your selected video file. The video preview will not be played or changed…');
+  setTranscribeStatus('Preparing a separate audio-only reader. Your video preview will not be touched…');
+  audio=document.createElement('audio');
+  audio.preload='auto';
+  audio.playsInline=true;
+  audio.src=objectUrl;
+  audio.load();
+  await new Promise((resolve,reject)=>{
+   let settled=false;
+   const timer=setTimeout(()=>finish(new Error('Audio track did not become ready.')),30000);
+   const finish=err=>{if(settled)return;settled=true;clearTimeout(timer);audio.removeEventListener('canplay',ready);audio.removeEventListener('error',failed);err?reject(err):resolve();};
+   const ready=()=>finish();
+   const failed=()=>finish(new Error('Android Chrome could not read the audio track from this MP4.'));
+   audio.addEventListener('canplay',ready,{once:true});
+   audio.addEventListener('error',failed,{once:true});
+   if(audio.readyState>=3)finish();
+  });
+  const capture=audio.captureStream||audio.mozCaptureStream;
+  if(!capture)throw new Error('This Chrome version cannot capture audio from a separate audio player.');
+  stream=capture.call(audio);
+  const mimeTypes=['audio/webm;codecs=opus','audio/webm'];
+  const mime=mimeTypes.find(type=>MediaRecorder.isTypeSupported(type))||'';
+  recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);
+  const parts=[];
+  recorder.ondataavailable=e=>{if(e.data&&e.data.size)parts.push(e.data);};
+  const stopped=new Promise((resolve,reject)=>{recorder.onstop=resolve;recorder.onerror=e=>reject(e.error||new Error('Audio recording failed.'));});
+  await audio.play();
+  await new Promise((resolve,reject)=>{
+   const ended=()=>{audio.removeEventListener('error',failed);resolve();};
+   const failed=()=>{audio.removeEventListener('ended',ended);reject(new Error('Audio playback failed while reading the file.'));};
+   audio.addEventListener('ended',ended,{once:true});
+   audio.addEventListener('error',failed,{once:true});
+   recorder.start(500);
+  });
+  if(recorder.state!=='inactive')recorder.stop();
+  await stopped;
+  if(!parts.length)throw new Error('The browser could not capture an audio track from this file.');
+  const recordedAudio=new Blob(parts,{type:recorder.mimeType||'audio/webm'});
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+  stream.getTracks().forEach(track=>track.stop());
+  stream=null;
   audioContext=new AudioContextClass();
-  const fileBuffer=await selectedVideoFile.arrayBuffer();
-  const decoded=await audioContext.decodeAudioData(fileBuffer.slice(0));
+  const decoded=await audioContext.decodeAudioData(await recordedAudio.arrayBuffer());
   const samples=makeMono16k(decoded);
   await audioContext.close();
   audioContext=null;
@@ -112,14 +152,15 @@ transcribeBtn.addEventListener('click',async()=>{
    subtitleCues.push({start:group[0].timestamp[0],end:group[group.length-1].timestamp[1],text:group.map(x=>x.text.trim()).join(' ').trim()});
   }
   caption.value=result.text||words.map(x=>x.text).join('');
-  setTranscribeStatus('AI captions created: '+words.length+' timed words. Video playback was not used during transcription.');
+  setTranscribeStatus('AI captions created: '+words.length+' timed words. Your original video player was kept separate.');
   await analyzeImportantWords();
   draw(performance.now());
-  setTranscribeStatus('AI captions and contextual highlights are ready. Tap Preview or the video play control to play with timed captions.');
+  setTranscribeStatus('AI captions and contextual highlights are ready. Tap the video play control to play with timed captions.');
  }catch(e){
-  const detail=(e&&e.stack?e.stack:'')+' '+(e&&e.cause?String(e.cause):'');
-  setTranscribeStatus('AI captions error: '+(e&&e.message?e.message:String(e))+'\\n'+(detail.includes('pipeline')?'Whisper model setup failed.':'The browser could not decode the video audio or reach a required AI resource.'));
+  setTranscribeStatus('AI captions error: '+(e&&e.message?e.message:String(e)));
  }finally{
+  if(audio){try{audio.pause();audio.removeAttribute('src');audio.load();}catch(_){}}
+  if(stream)stream.getTracks().forEach(track=>track.stop());
   if(audioContext){try{await audioContext.close()}catch(_){}}
   transcribeBtn.disabled=false;
  }
