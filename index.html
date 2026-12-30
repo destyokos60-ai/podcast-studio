@@ -58,6 +58,11 @@ async function getWhisper(){
    try{
     return await mod.pipeline('automatic-speech-recognition','Xenova/whisper-tiny.en',{
      dtype:'q8',
+     env:{
+      remoteHost:window.location.origin+'/hf/',
+      remotePathTemplate:'{model}/resolve/{revision}/{file}',
+      hfToken:null
+     },
      progress_callback:(p)=>{
       const name=p.file||p.name||'Whisper model file';
       if(p.status==='progress'&&p.total)setTranscribeStatus('Downloading '+name+': '+Math.round(p.progress)+'%');
